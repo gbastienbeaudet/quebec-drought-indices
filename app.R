@@ -95,7 +95,6 @@ fetch_lfs_if_pointer("quebec_drought_indices_cal_1970_2020.nc")
 fetch_lfs_if_pointer("drought_dist_params_1970_2020.nc")
 fetch_lfs_if_pointer("era5_land_qc_monthly.nc")
 
-
 ref_rast <- terra::rast(nc_file, subds = "swbi_3")
 dates_vec <- terra::time(ref_rast)
 
