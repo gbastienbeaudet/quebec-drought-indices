@@ -397,8 +397,9 @@ ui <- page_sidebar(
     p("Click anywhere on the map or enter coordinates:", style = "font-size: 0.84rem; color: #b8aca0; margin-bottom: 10px;"),
     layout_columns(
       col_widths = c(6, 6),
-      numericInput("lat", "Latitude (°N)", value = 45.45, min = 45, max = 63, step = 0.1),
-      numericInput("lon", "Longitude (°W)", value = -75.75, min = -80, max = -55, step = 0.1)
+      numericInput("lat", "Latitude (°N)", value = 45.5, min = 45, max = 63, step = 0.1),
+      numericInput("lon", "Longitude (°W)", value = -75.7, min = -80, max = -55, step = 0.1)
+      
     ),
     textInput("point_name", "Location Name (optional)", value = "", placeholder = "e.g., Gatineau"),
     layout_columns(
