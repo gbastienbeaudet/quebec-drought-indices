@@ -247,47 +247,58 @@ drought_map_pal_with_gray <- function(x) {
 }
 
 get_meteo_map_style <- function(var_code, r_vals) {
+  valid_v <- r_vals[is.finite(r_vals)]
+  if (length(valid_v) > 0) {
+    qs <- as.numeric(stats::quantile(valid_v, probs = c(0.02, 0.98), na.rm = TRUE))
+    if (qs[1] == qs[2]) qs <- range(valid_v, na.rm = TRUE)
+    if (qs[1] == qs[2]) qs <- qs + c(-0.5, 0.5)
+    # Round nicely for clean legend ticks
+    pad <- 0.02 * (qs[2] - qs[1])
+    dom <- c(qs[1] - pad, qs[2] + pad)
+  } else {
+    dom <- c(0, 1)
+  }
+  
   if (var_code %in% c("t2m", "t2m_min", "t2m_max", "d2m")) {
-    dom <- c(-35, 30)
     pal <- colorNumeric(
       palette = c("#2166ac", "#4393c3", "#92c5de", "#d1e5f0", "#f7f7f7", "#fddbc7", "#f4a582", "#d6604d", "#b2182b"),
       domain = dom,
       na.color = "transparent"
     )
   } else if (var_code %in% c("tp", "sf", "pet_pt", "snowmelt", "snow_runoff")) {
-    dom <- c(0, 250)
+    dom[1] <- max(0, dom[1])
     pal <- colorNumeric(
       palette = c("#f7fbff", "#deebf7", "#c6dbef", "#9ecae1", "#6baed6", "#4292c6", "#2171b5", "#084594"),
       domain = dom,
       na.color = "transparent"
     )
   } else if (var_code == "swe") {
-    dom <- c(0, 500)
+    dom[1] <- max(0, dom[1])
     pal <- colorNumeric(
       palette = c("#f7fcfd", "#e0ecf4", "#bfd3e6", "#9ebcda", "#8c96c6", "#8c6bb1", "#88419d", "#4d004b"),
       domain = dom,
       na.color = "transparent"
     )
   } else if (var_code == "ssrd") {
-    dom <- c(0, 800)
+    dom[1] <- max(0, dom[1])
     pal <- colorNumeric(
       palette = c("#ffffcc", "#ffeda0", "#fed976", "#feb24c", "#fd8d3c", "#fc4e2a", "#e31a1c", "#800026"),
       domain = dom,
       na.color = "transparent"
     )
   } else if (var_code == "fal") {
-    dom <- c(0, 1)
+    dom <- c(max(0, dom[1]), min(1, dom[2]))
     pal <- colorNumeric(
       palette = c("#1b4332", "#40916c", "#95d5b2", "#d8f3dc", "#f8f9fa", "#ffffff"),
       domain = dom,
       na.color = "transparent"
     )
   } else {
-    dom <- c(70, 105)
     pal <- colorNumeric(palette = "viridis", domain = dom, na.color = "transparent")
   }
   list(pal = pal, domain = dom)
 }
+
 
 # --- 2. WARM DARK UI THEME & SCROLLABLE FULL-VIEWPORT CARDS ---
 app_theme <- bs_theme(
