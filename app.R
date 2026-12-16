@@ -649,7 +649,7 @@ server <- function(input, output, session) {
     init_lat <- isolate(input$lat)
     init_lon <- isolate(input$lon)
     
-    leaflet() %>%
+    m <- leaflet() %>%
       addTiles() %>%
       setView(lng = -72.5, lat = 52.0, zoom = 5) %>%
       addPolylines(
@@ -661,7 +661,10 @@ server <- function(input, output, session) {
         options = pathOptions(interactive = FALSE)
       ) %>%
       addMarkers(lng = init_lon, lat = init_lat, layerId = "selected_pt", group = "marker_layer")
+    
+    highlight_cell_at(m, init_lon, init_lat)
   })
+  
   
   observe({
     proxy <- leafletProxy("map")
