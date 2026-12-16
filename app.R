@@ -78,6 +78,18 @@ meteo_short_labels <- c(
   sp = "Pressure (kPa)",
   fal = "Albedo (-)"
 )
+# --- 0. RESOLVE GIT LFS POINTERS ON POSIT CONNECT CLOUD ---
+fetch_lfs_if_pointer <- function(fname) {
+  if (!file.exists(fname) || file.info(fname)$size < 10000) {
+    url <- paste0("https://githubusercontent.com", fname)
+    options(timeout = 600)
+    download.file(url, destfile = fname, mode = "wb", quiet = TRUE)
+  }
+}
+
+fetch_lfs_if_pointer("quebec_drought_indices_cal_1970_2020.nc")
+fetch_lfs_if_pointer("drought_dist_params_1970_2020.nc")
+fetch_lfs_if_pointer("era5_land_qc_monthly.nc")
 
 ref_rast <- terra::rast(nc_file, subds = "swbi_3")
 dates_vec <- terra::time(ref_rast)
