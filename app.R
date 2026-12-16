@@ -4,6 +4,28 @@ library(leaflet)
 library(terra)
 library(ncdf4)
 
+# --- 0. RESOLVE GIT LFS POINTERS ON POSIT CONNECT CLOUD ---
+fetch_lfs_if_pointer <- function(fname) {
+  if (!file.exists(fname) || file.info(fname)$size < 10000) {
+    base_url <- paste(
+      "https:/",
+      "github.com",
+      "gbastienbeaudet",
+      "quebec-drought-indices",
+      "raw",
+      "main",
+      fname,
+      sep = "/"
+    )
+    options(timeout = 600)
+    download.file(base_url, destfile = fname, mode = "wb", quiet = TRUE)
+  }
+}
+
+fetch_lfs_if_pointer("quebec_drought_indices_cal_1970_2020.nc")
+fetch_lfs_if_pointer("drought_dist_params_1970_2020.nc")
+fetch_lfs_if_pointer("era5_land_qc_monthly.nc")
+
 # --- 1. LOAD ORIGINAL NETCDF FILES & METADATA ONCE AT STARTUP ---
 nc_file     <- "quebec_drought_indices_cal_1970_2020.nc"
 params_file <- "drought_dist_params_1970_2020.nc"
@@ -78,27 +100,6 @@ meteo_short_labels <- c(
   sp = "Pressure (kPa)",
   fal = "Albedo (-)"
 )
-# --- 0. RESOLVE GIT LFS POINTERS ON POSIT CONNECT CLOUD ---
-fetch_lfs_if_pointer <- function(fname) {
-  if (!file.exists(fname) || file.info(fname)$size < 10000) {
-    base_url <- paste(
-      "https:/",
-      "github.com",
-      "gbastienbeaudet",
-      "quebec-drought-indices",
-      "raw",
-      "main",
-      fname,
-      sep = "/"
-    )
-    options(timeout = 600)
-    download.file(base_url, destfile = fname, mode = "wb", quiet = TRUE)
-  }
-}
-
-fetch_lfs_if_pointer("quebec_drought_indices_cal_1970_2020.nc")
-fetch_lfs_if_pointer("drought_dist_params_1970_2020.nc")
-fetch_lfs_if_pointer("era5_land_qc_monthly.nc")
 
 ref_rast <- terra::rast(nc_file, subds = "swbi_3")
 dates_vec <- terra::time(ref_rast)
@@ -109,25 +110,6 @@ if (is.null(dates_vec) || all(is.na(dates_vec))) {
   dates_vec <- as.Date(dates_vec)
 }
 dates_num <- as.numeric(dates_vec)
-
-r_ext <- terra::ext(ref_rast)
-crop_ext <- terra::ext(
-  max(terra::xmin(r_ext), -80),
-  min(terra::xmax(r_ext), -55),
-  max(terra::ymin(r_ext), 45),
-  min(terra::ymax(r_ext), 63)
-)
-
-domain_cell_rast <- terra::crop(ref_rast[[1]], crop_ext)
-
-# Lightweight 0.1° grid lines (instant browser rendering, zero polygon lag)
-lon_edges <- seq(terra::xmin(crop_ext), terra::xmax(crop_ext), by = terra::xres(domain_cell_rast))
-lat_edges <- seq(terra::ymin(crop_ext), terra::ymax(crop_ext), by = terra::yres(domain_cell_rast))
-grid_lines_list <- c(
-  lapply(lon_edges, function(x) cbind(c(x, x), c(terra::ymin(crop_ext), terra::ymax(crop_ext)))),
-  lapply(lat_edges, function(y) cbind(c(terra::xmin(crop_ext), terra::xmax(crop_ext)), c(y, y)))
-)
-grid_lines_vect <- terra::vect(grid_lines_list, type = "lines", crs = "EPSG:4326")
 
 # Keep persistent NetCDF connections open for ultra-fast 1D time-series reads
 nc_idx_conn   <- ncdf4::nc_open(nc_file)
@@ -141,6 +123,30 @@ nc_idx_lons <- ncdf4::ncvar_get(nc_idx_conn, "longitude")
 nc_idx_lats <- ncdf4::ncvar_get(nc_idx_conn, "latitude")
 nc_met_lons <- ncdf4::ncvar_get(nc_meteo_conn, "longitude")
 nc_met_lats <- ncdf4::ncvar_get(nc_meteo_conn, "latitude")
+
+# Build exact 0.1° cell edges directly from the NetCDF coordinate centers (+/- 0.05°)
+sub_lons <- nc_idx_lons[nc_idx_lons >= -80 & nc_idx_lons <= -55]
+sub_lats <- nc_idx_lats[nc_idx_lats >= 45  & nc_idx_lats <= 63]
+dx_half <- abs(sub_lons[2] - sub_lons[1]) / 2
+dy_half <- abs(sub_lats[2] - sub_lats[1]) / 2
+
+lon_edges <- c(min(sub_lons) - dx_half, sub_lons + dx_half)
+lat_edges <- c(min(sub_lats) - dy_half, sub_lats + dy_half)
+
+crop_ext <- terra::ext(min(lon_edges), max(lon_edges), min(lat_edges), max(lat_edges))
+domain_cell_rast <- terra::crop(ref_rast[[1]], crop_ext)
+
+grid_lines_list <- c(
+  lapply(lon_edges, function(x) cbind(c(x, x), range(lat_edges))),
+  lapply(lat_edges, function(y) cbind(range(lon_edges), c(y, y)))
+)
+grid_lines_vect <- terra::vect(grid_lines_list, type = "lines", crs = "EPSG:4326")
+
+snap_to_nc_grid <- function(lon, lat) {
+  ix <- which.min(abs(sub_lons - lon))
+  iy <- which.min(abs(sub_lats - lat))
+  c(lon = round(sub_lons[ix], 4), lat = round(sub_lats[iy], 4))
+}
 
 extract_nc_1d <- function(nc_conn, var_name, lons_vec, lats_vec, lon, lat) {
   ix <- which.min(abs(lons_vec - lon))
@@ -259,10 +265,7 @@ get_meteo_map_style <- function(var_code, r_vals) {
   }
   
   if (var_code %in% c("t2m", "t2m_min", "t2m_max", "d2m")) {
-    # Anchor 0°C strictly to white (#f7f7f7):
-    # - Negative values map strictly to blues (#2166ac -> #d1e5f0)
-    # - Positive values map strictly to reds (#fddbc7 -> #b2182b)
-    # - If 0°C is outside the month's range, white is never used
+    # Anchor 0°C strictly to white (#f7f7f7)
     cold_ramp <- grDevices::colorRamp(c("#2166ac", "#4393c3", "#92c5de", "#d1e5f0", "#f7f7f7"), space = "Lab")
     warm_ramp <- grDevices::colorRamp(c("#f7f7f7", "#fddbc7", "#f4a582", "#d6604d", "#b2182b"), space = "Lab")
     
@@ -332,9 +335,6 @@ get_meteo_map_style <- function(var_code, r_vals) {
   list(pal = pal, domain = dom)
 }
 
-
-
-
 # --- 2. WARM DARK UI THEME & SCROLLABLE FULL-VIEWPORT CARDS ---
 app_theme <- bs_theme(
   version = 5,
@@ -399,7 +399,6 @@ ui <- page_sidebar(
       col_widths = c(6, 6),
       numericInput("lat", "Latitude (°N)", value = 45.5, min = 45, max = 63, step = 0.1),
       numericInput("lon", "Longitude (°W)", value = -75.7, min = -80, max = -55, step = 0.1)
-      
     ),
     textInput("point_name", "Location Name (optional)", value = "", placeholder = "e.g., Gatineau"),
     layout_columns(
@@ -626,15 +625,12 @@ server <- function(input, output, session) {
   
   highlight_cell_at <- function(proxy, lon, lat) {
     proxy %>% clearGroup("highlight_layer")
-    cell <- terra::cellFromXY(domain_cell_rast, cbind(lon, lat))
-    if (length(cell) == 0 || is.na(cell[1])) return()
-    xy <- terra::xyFromCell(domain_cell_rast, cell[1])
-    dx <- terra::xres(domain_cell_rast) / 2
-    dy <- terra::yres(domain_cell_rast) / 2
+    if (lon < min(lon_edges) || lon > max(lon_edges) || lat < min(lat_edges) || lat > max(lat_edges)) return()
+    snapped <- snap_to_nc_grid(lon, lat)
     proxy %>%
       addRectangles(
-        lng1 = xy[1] - dx, lat1 = xy[2] - dy,
-        lng2 = xy[1] + dx, lat2 = xy[2] + dy,
+        lng1 = snapped["lon"] - dx_half, lat1 = snapped["lat"] - dy_half,
+        lng2 = snapped["lon"] + dx_half, lat2 = snapped["lat"] + dy_half,
         layerId = "highlighted_cell",
         group = "highlight_layer",
         color = "#d55e00",
@@ -650,7 +646,7 @@ server <- function(input, output, session) {
     init_lat <- isolate(input$lat)
     init_lon <- isolate(input$lon)
     
-    leaflet() %>%
+    m <- leaflet() %>%
       addTiles() %>%
       setView(lng = -72.5, lat = 52.0, zoom = 5) %>%
       addPolylines(
@@ -662,6 +658,8 @@ server <- function(input, output, session) {
         options = pathOptions(interactive = FALSE)
       ) %>%
       addMarkers(lng = init_lon, lat = init_lat, layerId = "selected_pt", group = "marker_layer")
+    
+    highlight_cell_at(m, init_lon, init_lat)
   })
   
   observe({
@@ -772,13 +770,12 @@ server <- function(input, output, session) {
   observeEvent(input$map_click, {
     click <- input$map_click
     req(click$lng, click$lat)
+    if (click$lng < min(lon_edges) || click$lng > max(lon_edges) ||
+        click$lat < min(lat_edges) || click$lat > max(lat_edges)) return()
     
-    cell <- terra::cellFromXY(domain_cell_rast, cbind(click$lng, click$lat))
-    if (length(cell) == 0 || is.na(cell[1])) return()
-    
-    xy <- terra::xyFromCell(domain_cell_rast, cell[1])
-    new_lon <- round(xy[1], 4)
-    new_lat <- round(xy[2], 4)
+    snapped <- snap_to_nc_grid(click$lng, click$lat)
+    new_lon <- as.numeric(snapped["lon"])
+    new_lat <- as.numeric(snapped["lat"])
     
     proxy <- leafletProxy("map")
     highlight_cell_at(proxy, new_lon, new_lat)
