@@ -296,6 +296,8 @@ get_meteo_map_style <- function(var_code, r_vals) {
       }
       cols
     }
+    attr(pal, "colorType") <- "numeric"
+    attr(pal, "colorArgs") <- list(na.color = "transparent")
   } else if (var_code %in% c("tp", "sf", "pet_pt", "snowmelt", "snow_runoff")) {
     dom[1] <- max(0, dom[1])
     pal <- colorNumeric(
@@ -329,6 +331,7 @@ get_meteo_map_style <- function(var_code, r_vals) {
   }
   list(pal = pal, domain = dom)
 }
+
 
 
 
