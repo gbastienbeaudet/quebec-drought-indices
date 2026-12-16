@@ -252,7 +252,6 @@ get_meteo_map_style <- function(var_code, r_vals) {
     qs <- as.numeric(stats::quantile(valid_v, probs = c(0.02, 0.98), na.rm = TRUE))
     if (qs[1] == qs[2]) qs <- range(valid_v, na.rm = TRUE)
     if (qs[1] == qs[2]) qs <- qs + c(-0.5, 0.5)
-    # Round nicely for clean legend ticks
     pad <- 0.02 * (qs[2] - qs[1])
     dom <- c(qs[1] - pad, qs[2] + pad)
   } else {
@@ -260,11 +259,43 @@ get_meteo_map_style <- function(var_code, r_vals) {
   }
   
   if (var_code %in% c("t2m", "t2m_min", "t2m_max", "d2m")) {
-    pal <- colorNumeric(
-      palette = c("#2166ac", "#4393c3", "#92c5de", "#d1e5f0", "#f7f7f7", "#fddbc7", "#f4a582", "#d6604d", "#b2182b"),
-      domain = dom,
-      na.color = "transparent"
-    )
+    # Anchor 0°C strictly to white (#f7f7f7):
+    # - Negative values map strictly to blues (#2166ac -> #d1e5f0)
+    # - Positive values map strictly to reds (#fddbc7 -> #b2182b)
+    # - If 0°C is outside the month's range, white is never used
+    cold_ramp <- grDevices::colorRamp(c("#2166ac", "#4393c3", "#92c5de", "#d1e5f0", "#f7f7f7"), space = "Lab")
+    warm_ramp <- grDevices::colorRamp(c("#f7f7f7", "#fddbc7", "#f4a582", "#d6604d", "#b2182b"), space = "Lab")
+    
+    t_min <- dom[1]
+    t_max <- dom[2]
+    
+    pal <- function(x) {
+      cols <- rep("transparent", length(x))
+      ok <- is.finite(x)
+      if (!any(ok)) return(cols)
+      
+      xv <- pmin(pmax(x[ok], t_min), t_max)
+      neg <- xv < 0
+      pos <- xv > 0
+      zer <- xv == 0
+      
+      if (any(neg)) {
+        denom_neg <- max(abs(t_min), 1e-6)
+        u_neg <- pmin(pmax(1 - abs(xv[neg]) / denom_neg, 0), 1)
+        rgb_neg <- cold_ramp(u_neg)
+        cols[ok][neg] <- grDevices::rgb(rgb_neg[, 1], rgb_neg[, 2], rgb_neg[, 3], maxColorValue = 255)
+      }
+      if (any(pos)) {
+        denom_pos <- max(t_max, 1e-6)
+        u_pos <- pmin(pmax(xv[pos] / denom_pos, 0), 1)
+        rgb_pos <- warm_ramp(u_pos)
+        cols[ok][pos] <- grDevices::rgb(rgb_pos[, 1], rgb_pos[, 2], rgb_pos[, 3], maxColorValue = 255)
+      }
+      if (any(zer)) {
+        cols[ok][zer] <- "#f7f7f7"
+      }
+      cols
+    }
   } else if (var_code %in% c("tp", "sf", "pet_pt", "snowmelt", "snow_runoff")) {
     dom[1] <- max(0, dom[1])
     pal <- colorNumeric(
@@ -298,6 +329,7 @@ get_meteo_map_style <- function(var_code, r_vals) {
   }
   list(pal = pal, domain = dom)
 }
+
 
 
 # --- 2. WARM DARK UI THEME & SCROLLABLE FULL-VIEWPORT CARDS ---
